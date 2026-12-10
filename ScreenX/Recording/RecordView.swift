@@ -126,14 +126,14 @@ struct RecordView: View {
             VStack(spacing: 6) {
                 Text("Allow Screen Recording")
                     .font(.title2.weight(.semibold))
-                Text("ScreenX needs permission to capture the window you choose.")
+                Text("ScreenMyMac needs permission to capture the window you choose.")
                     .foregroundStyle(.secondary)
             }
 
             VStack(alignment: .leading, spacing: 12) {
                 permissionStep(1, "Open Privacy & Security → Screen Recording")
-                permissionStep(2, "Turn on ScreenX")
-                permissionStep(3, "Come back and choose Restart ScreenX")
+                permissionStep(2, "Turn on ScreenMyMac")
+                permissionStep(3, "Come back and choose Restart ScreenMyMac")
             }
             .padding(16)
             .frame(maxWidth: 380, alignment: .leading)
@@ -142,7 +142,7 @@ struct RecordView: View {
             HStack(spacing: 10) {
                 Button("Open System Settings") { recorder.requestPermission() }
                     .buttonStyle(.borderedProminent)
-                Button("Restart ScreenX") { recorder.relaunch() }
+                Button("Restart ScreenMyMac") { recorder.relaunch() }
                     .buttonStyle(.bordered)
                 Button("Check Again") { Task { await recorder.refresh() } }
                     .buttonStyle(.borderless)

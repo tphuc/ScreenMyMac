@@ -37,6 +37,8 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     private var clockTask: Task<Void, Never>?
     private var countdownTask: Task<Void, Never>?
     private var didInstallPicker = false
+    private var finishWaiter: CheckedContinuation<Void, Never>?
+    private var didFinishFile = false
     private var previewGeneration = 0
 
     func refresh() async {
@@ -223,7 +225,7 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         } catch {
             if !CGPreflightScreenCaptureAccess() {
                 needsPermission = true
-                errorMessage = "Screen Recording isn't allowed for ScreenX yet. Turn it on in System Settings, then restart ScreenX."
+                errorMessage = "Screen Recording isn't allowed for ScreenMyMac yet. Turn it on in System Settings, then restart ScreenMyMac."
             } else {
                 errorMessage = error.localizedDescription
             }
@@ -238,11 +240,13 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         isBusy = true
         defer { isBusy = false }
         let url = outputURL
+        didFinishFile = false
         do {
             try await stream.stopCapture()
         } catch {
             errorMessage = error.localizedDescription
         }
+        await waitForFileFinalized()
         isRecording = false
         clearCapture()
 
@@ -272,6 +276,28 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             self.clockTask?.cancel()
             self.clearCapture()
         }
+    }
+
+    /// The mp4 isn't playable until the recording output has written its trailer.
+    private func waitForFileFinalized() async {
+        if didFinishFile { return }
+        await withCheckedContinuation { continuation in
+            finishWaiter = continuation
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(5))
+                self.resumeFinishWaiter()
+            }
+        }
+    }
+
+    private func resumeFinishWaiter() {
+        didFinishFile = true
+        finishWaiter?.resume()
+        finishWaiter = nil
+    }
+
+    nonisolated func recordingOutputDidFinishRecording(_ recordingOutput: SCRecordingOutput) {
+        Task { @MainActor in self.resumeFinishWaiter() }
     }
 
     nonisolated func recordingOutput(_ recordingOutput: SCRecordingOutput, didFailWithError error: Error) {

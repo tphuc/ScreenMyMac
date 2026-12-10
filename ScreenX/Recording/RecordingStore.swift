@@ -4,7 +4,7 @@ import Foundation
 /// Decides where finished recordings live. Recordings are captured into the app
 /// container, then moved to a visible folder: the one the user picked (kept via a
 /// security-scoped bookmark so the sandbox allows access next launch), or
-/// `~/Movies/ScreenX` which the Movies entitlement covers.
+/// `~/Movies/ScreenMyMac` which the Movies entitlement covers.
 @MainActor
 @Observable
 final class RecordingStore {
@@ -26,7 +26,7 @@ final class RecordingStore {
     }
 
     var defaultFolder: URL {
-        Self.realHome.appendingPathComponent("Movies/ScreenX", isDirectory: true)
+        Self.realHome.appendingPathComponent("Movies/ScreenMyMac", isDirectory: true)
     }
 
     var folder: URL { customFolder ?? defaultFolder }
@@ -40,9 +40,9 @@ final class RecordingStore {
     /// Scratch location the capture stream writes into while recording.
     func makeTemporaryURL() throws -> URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ScreenX/Recordings", isDirectory: true)
+            .appendingPathComponent("ScreenMyMac/Recordings", isDirectory: true)
         try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base.appendingPathComponent("ScreenX-\(Self.stamp.string(from: Date())).mp4")
+        return base.appendingPathComponent("ScreenMyMac-\(Self.stamp.string(from: Date())).mp4")
     }
 
     func chooseFolder() {
@@ -52,7 +52,7 @@ final class RecordingStore {
         panel.canCreateDirectories = true
         panel.allowsMultipleSelection = false
         panel.prompt = "Save Recordings Here"
-        panel.message = "Choose where ScreenX saves finished recordings."
+        panel.message = "Choose where ScreenMyMac saves finished recordings."
         panel.directoryURL = Self.realHome.appendingPathComponent("Documents", isDirectory: true)
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {

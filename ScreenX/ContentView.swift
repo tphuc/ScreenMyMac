@@ -23,16 +23,15 @@ struct ContentView: View {
                 ToolbarItem(placement: .principal) {
                     SectionSwitch(selection: $appModel.section)
                 }
-                .sharedBackgroundVisibility(.hidden)
             }
         }
         .frame(minWidth: 960, minHeight: 640)
     }
 
     private var windowTitle: String {
-        guard appModel.section == .edit, appModel.editor.hasVideo else { return "ScreenX" }
+        guard appModel.section == .edit, appModel.editor.hasVideo else { return "ScreenMyMac" }
         let name = appModel.editor.displayName
-        return name.isEmpty ? "ScreenX" : name
+        return name.isEmpty ? "ScreenMyMac" : name
     }
 
     private var documentURL: URL? {
@@ -52,7 +51,7 @@ private struct SectionSwitch: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
-        .frame(width: 220)
+        .fixedSize()
     }
 }
 
