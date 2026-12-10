@@ -91,10 +91,7 @@ private struct EditorScreen: View {
         VStack(spacing: 0) {
             preview
             Divider()
-            transport
             ZoomTimeline(editor: editor)
-                .padding(.horizontal, 16)
-                .padding(.bottom, 12)
         }
     }
 
@@ -138,30 +135,6 @@ private struct EditorScreen: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var transport: some View {
-        HStack(spacing: 12) {
-            Button {
-                editor.togglePlayback()
-            } label: {
-                Image(systemName: editor.isPlaying ? "pause.fill" : "play.fill")
-                    .frame(width: 18)
-            }
-            .help(editor.isPlaying ? "Pause" : "Play")
-
-            Text("\(formatTime(editor.currentTime)) / \(formatTime(editor.duration))")
-                .monospacedDigit()
-                .font(.callout)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(editor.displayName)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
     }
 
     private func panGesture(fitted: CGSize) -> some Gesture {

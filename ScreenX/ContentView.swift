@@ -15,7 +15,10 @@ struct ContentView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .navigationTitle("ScreenX")
+            .modifier(WindowDocumentTitle(
+                title: windowTitle,
+                url: documentURL
+            ))
             .toolbar {
                 ToolbarItem(placement: .principal) {
                     Picker("Section", selection: $appModel.section) {
@@ -30,5 +33,31 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 960, minHeight: 640)
+    }
+
+    private var windowTitle: String {
+        guard appModel.section == .edit, appModel.editor.hasVideo else { return "ScreenX" }
+        let name = appModel.editor.displayName
+        return name.isEmpty ? "ScreenX" : name
+    }
+
+    private var documentURL: URL? {
+        guard appModel.section == .edit, appModel.editor.hasVideo else { return nil }
+        return appModel.editor.sourceURL
+    }
+}
+
+private struct WindowDocumentTitle: ViewModifier {
+    var title: String
+    var url: URL?
+
+    func body(content: Content) -> some View {
+        if let url {
+            content
+                .navigationTitle(title)
+                .navigationDocument(url)
+        } else {
+            content.navigationTitle(title)
+        }
     }
 }
