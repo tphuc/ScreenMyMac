@@ -21,15 +21,9 @@ struct ContentView: View {
             ))
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Picker("Section", selection: $appModel.section) {
-                        ForEach(AppSection.allCases) { section in
-                            Text(section.title).tag(section)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .frame(width: 260)
-                    .labelsHidden()
+                    SectionSwitch(selection: $appModel.section)
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
         }
         .frame(minWidth: 960, minHeight: 640)
@@ -44,6 +38,21 @@ struct ContentView: View {
     private var documentURL: URL? {
         guard appModel.section == .edit, appModel.editor.hasVideo else { return nil }
         return appModel.editor.sourceURL
+    }
+}
+
+private struct SectionSwitch: View {
+    @Binding var selection: AppSection
+
+    var body: some View {
+        Picker("Section", selection: $selection) {
+            ForEach(AppSection.allCases) { section in
+                Text(section.title).tag(section)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .frame(width: 220)
     }
 }
 

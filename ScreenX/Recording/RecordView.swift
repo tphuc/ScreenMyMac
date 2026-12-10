@@ -12,8 +12,10 @@ struct RecordView: View {
         @Bindable var recorder = recorder
         ZStack {
             VStack(spacing: 0) {
-                header
-                Divider()
+                if !showsPermission {
+                    header
+                    Divider()
+                }
                 content
             }
             .toolbar {
@@ -38,6 +40,9 @@ struct RecordView: View {
         .task {
             await recorder.refresh()
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            if recorder.needsPermission { Task { await recorder.refresh() } }
+        }
         .alert("Can't record", isPresented: Binding(
             get: { recorder.errorMessage != nil },
             set: { if !$0 { recorder.errorMessage = nil } }
@@ -58,9 +63,11 @@ struct RecordView: View {
             .padding(.bottom, 8)
     }
 
+    private var showsPermission: Bool { recorder.needsPermission && recorder.windows.isEmpty }
+
     @ViewBuilder
     private var content: some View {
-        if recorder.needsPermission && recorder.windows.isEmpty {
+        if showsPermission {
             permissionState
         } else if recorder.windows.isEmpty {
             emptyState
@@ -105,13 +112,54 @@ struct RecordView: View {
     }
 
     private var permissionState: some View {
-        ContentUnavailableView {
-            Label("Screen Recording is off", systemImage: "lock.display")
-        } description: {
-            Text("Turn on ScreenX in System Settings → Privacy & Security → Screen Recording. macOS usually asks you to quit and reopen the app after you allow it.")
-        } actions: {
-            Button("Open Settings") { recorder.requestPermission() }
-            Button("Try Again") { Task { await recorder.refresh() } }
+        VStack(spacing: 22) {
+            Image(systemName: "record.circle")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 68, height: 68)
+                .background(
+                    LinearGradient(colors: [.red, .red.opacity(0.7)], startPoint: .top, endPoint: .bottom),
+                    in: RoundedRectangle(cornerRadius: 17, style: .continuous)
+                )
+                .shadow(color: .red.opacity(0.3), radius: 14, y: 6)
+
+            VStack(spacing: 6) {
+                Text("Allow Screen Recording")
+                    .font(.title2.weight(.semibold))
+                Text("ScreenX needs permission to capture the window you choose.")
+                    .foregroundStyle(.secondary)
+            }
+
+            VStack(alignment: .leading, spacing: 12) {
+                permissionStep(1, "Open Privacy & Security → Screen Recording")
+                permissionStep(2, "Turn on ScreenX")
+                permissionStep(3, "Come back and choose Restart ScreenX")
+            }
+            .padding(16)
+            .frame(maxWidth: 380, alignment: .leading)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            HStack(spacing: 10) {
+                Button("Open System Settings") { recorder.requestPermission() }
+                    .buttonStyle(.borderedProminent)
+                Button("Restart ScreenX") { recorder.relaunch() }
+                    .buttonStyle(.bordered)
+                Button("Check Again") { Task { await recorder.refresh() } }
+                    .buttonStyle(.borderless)
+            }
+            .controlSize(.large)
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func permissionStep(_ number: Int, _ text: String) -> some View {
+        HStack(spacing: 12) {
+            Text("\(number)")
+                .font(.caption.weight(.bold))
+                .frame(width: 22, height: 22)
+                .background(Color.accentColor.opacity(0.2), in: Circle())
+            Text(text)
         }
     }
 
@@ -152,10 +200,33 @@ struct RecordView: View {
                     .foregroundStyle(.secondary)
             }
             Spacer()
+            if !recorder.isRecording {
+                saveLocation
+            }
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 12)
         .background(.bar)
+    }
+
+    private var saveLocation: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "folder")
+                .foregroundStyle(.secondary)
+            Text(recorder.store.displayPath)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Button("Change…") { recorder.store.chooseFolder() }
+                .controlSize(.small)
+            if recorder.store.customFolder != nil {
+                Button("Reset") { recorder.store.resetFolder() }
+                    .controlSize(.small)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .help("Where finished recordings are saved")
     }
 
     private func countdownOverlay(_ value: Int) -> some View {

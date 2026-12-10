@@ -28,6 +28,8 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     var targetName = ""
     var errorMessage: String?
     var countdown: Int?
+    var savedURL: URL?
+    let store = RecordingStore()
 
     private var stream: SCStream?
     private var recordingOutput: SCRecordingOutput?
@@ -85,10 +87,11 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             isLoading = false
             await loadPreviews(snapshot, generation: generation)
         } catch {
+            // A refresh failure here means capture access isn't granted yet. The
+            // permission screen explains it, so don't pop an alert for it.
             needsPermission = true
             windows = []
             previews = [:]
-            errorMessage = error.localizedDescription
         }
     }
 
@@ -135,9 +138,20 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     }
 
     func requestPermission() {
-        CGRequestScreenCaptureAccess()
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess()
+        }
         if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
+        }
+    }
+
+    func relaunch() {
+        let url = Bundle.main.bundleURL
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
         }
     }
 
@@ -189,7 +203,7 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         defer { isBusy = false }
 
         do {
-            let url = try makeOutputURL()
+            let url = try store.makeTemporaryURL()
             let configuration = streamConfiguration(for: filter)
             let stream = SCStream(filter: filter, configuration: configuration, delegate: self)
             let outputConfiguration = SCRecordingOutputConfiguration()
@@ -207,7 +221,12 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             isRecording = true
             startClock()
         } catch {
-            errorMessage = error.localizedDescription
+            if !CGPreflightScreenCaptureAccess() {
+                needsPermission = true
+                errorMessage = "Screen Recording isn't allowed for ScreenX yet. Turn it on in System Settings, then restart ScreenX."
+            } else {
+                errorMessage = error.localizedDescription
+            }
             clearCapture()
         }
     }
@@ -238,7 +257,10 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             errorMessage = "That recording was too short to open."
             return nil
         }
-        return url
+        let result = store.save(url)
+        savedURL = result.url
+        if let warning = result.warning { errorMessage = warning }
+        return result.url
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWith error: Error) {
@@ -304,14 +326,6 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         outputURL = nil
     }
 
-    private func makeOutputURL() throws -> URL {
-        let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("ScreenX/Recordings", isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        let stamp = Self.fileStamp.string(from: Date())
-        return folder.appendingPathComponent("ScreenX-\(stamp).mp4")
-    }
-
     private func streamConfiguration(for filter: SCContentFilter) -> SCStreamConfiguration {
         let configuration = SCStreamConfiguration()
         let scale = CGFloat(filter.pointPixelScale == 0 ? 2 : filter.pointPixelScale)
@@ -338,10 +352,4 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
         configuration.queueDepth = 6
         return configuration
     }
-
-    private static let fileStamp: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        return formatter
-    }()
 }

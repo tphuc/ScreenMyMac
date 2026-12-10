@@ -101,6 +101,28 @@ nonisolated enum TimelineEdit {
     }
 }
 
+nonisolated enum ZoomCurve: String, Equatable, Sendable, CaseIterable {
+    case smooth
+    case linear
+
+    var title: String {
+        switch self {
+        case .smooth: "Smooth"
+        case .linear: "Linear"
+        }
+    }
+
+    func progress(_ value: Double) -> Double {
+        let x = min(max(value, 0), 1)
+        switch self {
+        case .linear:
+            return x
+        case .smooth:
+            return x * x * x * (x * (x * 6 - 15) + 10)
+        }
+    }
+}
+
 nonisolated struct ZoomSegment: Identifiable, Equatable, Sendable {
     var id: UUID
     var start: Double
@@ -109,6 +131,7 @@ nonisolated struct ZoomSegment: Identifiable, Equatable, Sendable {
     var focusY: Double
     var scale: Double
     var ease: Double
+    var curve: ZoomCurve
 
     var duration: Double { end - start }
 }
@@ -144,7 +167,7 @@ nonisolated enum ZoomMath {
         }
 
         if time < segment.start + ease {
-            let progress = smootherstep((time - segment.start) / ease)
+            let progress = segment.curve.progress((time - segment.start) / ease)
             return ZoomState(
                 scale: lerp(1, targetScale, progress),
                 focusX: lerp(0.5, segment.focusX, progress),
@@ -153,7 +176,7 @@ nonisolated enum ZoomMath {
         }
 
         if time > segment.end - ease {
-            let progress = smootherstep((time - (segment.end - ease)) / ease)
+            let progress = segment.curve.progress((time - (segment.end - ease)) / ease)
             return ZoomState(
                 scale: lerp(targetScale, 1, progress),
                 focusX: lerp(segment.focusX, 0.5, progress),
@@ -211,11 +234,6 @@ nonisolated enum ZoomMath {
         let inset = 0.5 / max(scale, 1)
         if inset >= 0.5 { return 0.5 }
         return min(max(value, inset), 1 - inset)
-    }
-
-    private static func smootherstep(_ value: Double) -> Double {
-        let x = min(max(value, 0), 1)
-        return x * x * x * (x * (x * 6 - 15) + 10)
     }
 
     private static func lerp(_ start: Double, _ end: Double, _ progress: Double) -> Double {

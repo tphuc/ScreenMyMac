@@ -44,20 +44,17 @@ struct MyApp: App {
             }
         }
 
-        let isRecording = appModel.recorder.isRecording
-        MenuBarExtra(
-            "ScreenX Recording",
-            systemImage: "record.circle.fill",
-            isInserted: Binding(
-                get: { isRecording },
-                set: { _ in }
-            )
-        ) {
+        MenuBarExtra(isInserted: Binding(
+            get: { appModel.recorder.isRecording },
+            set: { _ in }
+        )) {
+            Text("Recording \(appModel.recorder.targetName)")
             Button("Stop and Edit") {
                 Task { await appModel.finishRecording() }
             }
-            Divider()
-            Text(formatTime(appModel.recorder.elapsed))
+            .keyboardShortcut(".", modifiers: [.command])
+        } label: {
+            Label(formatTime(appModel.recorder.elapsed), systemImage: "record.circle.fill")
         }
         .menuBarExtraStyle(.menu)
     }

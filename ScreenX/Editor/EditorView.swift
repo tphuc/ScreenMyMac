@@ -28,10 +28,6 @@ private struct EditorScreen: View {
                 Button("Upload MP4", systemImage: "square.and.arrow.down") {
                     editor.showImporter = true
                 }
-                Button("Cut", systemImage: "scissors") {
-                    editor.cutAtPlayhead()
-                }
-                .disabled(!editor.canCut)
                 Button("Export", systemImage: "square.and.arrow.up") {
                     editor.exportWithPanel()
                 }
@@ -75,16 +71,40 @@ private struct EditorScreen: View {
     }
 
     private var emptyState: some View {
-        ContentUnavailableView {
-            Label("Upload an MP4", systemImage: "film")
-        } description: {
-            Text("Choose an MP4 to open the editor. Double-click the zoom row to add a zoom, and trim the media clip from its edges.")
-        } actions: {
-            Button("Upload MP4") { editor.showImporter = true }
+        VStack(spacing: 16) {
+            Image(systemName: dropTargeted ? "arrow.down.circle.fill" : "film.stack")
+                .font(.system(size: 38, weight: .light))
+                .foregroundStyle(dropTargeted ? Color.accentColor : .secondary)
+                .symbolRenderingMode(.hierarchical)
+            VStack(spacing: 6) {
+                Text(dropTargeted ? "Drop to open" : "Drop an MP4 here")
+                    .font(.title3.weight(.semibold))
+                Text("or choose a file. Double-click the zoom row to add a zoom, and trim the clip from its edges.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+            Button("Choose MP4…") { editor.showImporter = true }
                 .buttonStyle(.borderedProminent)
+                .controlSize(.large)
         }
+        .padding(40)
+        .frame(maxWidth: 520, maxHeight: 340)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(dropTargeted ? Color.accentColor.opacity(0.1) : Color.primary.opacity(0.03))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .strokeBorder(
+                    dropTargeted ? Color.accentColor : Color.primary.opacity(0.18),
+                    style: StrokeStyle(lineWidth: dropTargeted ? 2 : 1.5, dash: [7, 6])
+                )
+        )
+        .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(dropTargeted ? Color.accentColor.opacity(0.08) : Color.clear)
+        .animation(.smooth(duration: 0.15), value: dropTargeted)
     }
 
     private var editingLayout: some View {

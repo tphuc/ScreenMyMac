@@ -144,13 +144,18 @@ final class EditorModel {
     }
 
     func deleteSelection() {
-        if let id = selectedZoomID {
-            zooms.removeAll { $0.id == id }
-            selectedZoomID = nil
+        if selectedZoomID != nil {
+            deleteSelectedZoom()
             return
         }
         guard let id = selectedClipID else { return }
         deleteClip(id: id)
+    }
+
+    func deleteSelectedZoom() {
+        guard let id = selectedZoomID else { return }
+        zooms.removeAll { $0.id == id }
+        selectedZoomID = nil
     }
 
     func addZoom(at time: Double) {
@@ -177,7 +182,8 @@ final class EditorModel {
             focusX: 0.5,
             focusY: 0.5,
             scale: 2,
-            ease: min(0.45, use / 2)
+            ease: min(0.45, use / 2),
+            curve: .smooth
         )
         zooms.append(zoom)
         zooms.sort { $0.start < $1.start }
@@ -208,6 +214,12 @@ final class EditorModel {
     func setEase(_ ease: Double) {
         updateSelectedZoom { zoom in
             zoom.ease = min(max(0.05, ease), zoom.duration / 2)
+        }
+    }
+
+    func setCurve(_ curve: ZoomCurve) {
+        updateSelectedZoom { zoom in
+            zoom.curve = curve
         }
     }
 

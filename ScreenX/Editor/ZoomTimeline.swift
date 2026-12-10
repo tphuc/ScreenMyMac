@@ -10,7 +10,6 @@ private enum TimelineMetrics {
     static let track: CGFloat = 44
     static let trackGap: CGFloat = 6
     static let clip: CGFloat = 40
-    static let headerWidth: CGFloat = 80
     static var lanes: CGFloat { ruler + track + trackGap + track }
     static let canvas = Color(red: 20 / 255, green: 20 / 255, blue: 22 / 255)
     static let zoomBlue = Color(red: 10 / 255, green: 132 / 255, blue: 255 / 255)
@@ -27,6 +26,7 @@ struct ZoomTimeline: View {
     @State private var magnifyBase: Double?
     @State private var popoverZoomID: UUID?
     @State private var cutHovering = false
+    @State private var deleteHovering = false
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorSchemeContrast) private var contrast
 
@@ -34,19 +34,16 @@ struct ZoomTimeline: View {
         VStack(alignment: .leading, spacing: 0) {
             controls
             GeometryReader { geo in
-                let scrollWidth = max(0, geo.size.width - TimelineMetrics.headerWidth)
+                let scrollWidth = geo.size.width
                 let contentWidth = max(
                     scrollWidth,
                     TimelineMetrics.inset + CGFloat(editor.duration) * pixelsPerSecond + 28
                 )
-                HStack(alignment: .top, spacing: 0) {
-                    rowLabels
-                    ScrollView(.horizontal, showsIndicators: true) {
-                        timeline(width: contentWidth)
-                            .frame(width: contentWidth, alignment: .leading)
-                    }
-                    .gesture(magnify)
+                ScrollView(.horizontal, showsIndicators: true) {
+                    timeline(width: contentWidth)
+                        .frame(width: contentWidth, alignment: .leading)
                 }
+                .gesture(magnify)
                 .onAppear {
                     viewportWidth = scrollWidth
                     fit(to: scrollWidth)
@@ -60,8 +57,6 @@ struct ZoomTimeline: View {
                 }
             }
             .frame(height: TimelineMetrics.lanes)
-
-            footer
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
@@ -156,27 +151,59 @@ struct ZoomTimeline: View {
     }
 
     private var cutCapsule: some View {
-        Button {
-            editor.cutAtPlayhead()
-        } label: {
+        HStack(spacing: 2) {
+            toolButton(
+                title: "Cut",
+                symbol: "scissors",
+                help: "Split the media clip at the playhead (⌘B)",
+                isEnabled: editor.canCut,
+                isHovering: cutHovering
+            ) {
+                editor.cutAtPlayhead()
+            }
+            .onHover { cutHovering = $0 }
+
+            toolButton(
+                title: "Delete",
+                symbol: "trash",
+                help: "Delete the selected zoom",
+                isEnabled: editor.selectedZoomID != nil,
+                isHovering: deleteHovering
+            ) {
+                editor.deleteSelectedZoom()
+            }
+            .onHover { deleteHovering = $0 }
+        }
+        .padding(2)
+        .background(Color.white.opacity(0.06), in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(Color.white.opacity(0.1), lineWidth: 1)
+        }
+    }
+
+    private func toolButton(
+        title: String,
+        symbol: String,
+        help: String,
+        isEnabled: Bool,
+        isHovering: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: "scissors")
+                Image(systemName: symbol)
                     .font(.system(size: 13, weight: .medium))
-                Text("Cut")
+                Text(title)
                     .font(.system(size: 12, weight: .medium))
             }
-            .padding(.horizontal, 12)
-            .frame(height: 32)
-            .background(Color.white.opacity(cutHovering ? 0.12 : 0.06), in: Capsule())
-            .overlay {
-                Capsule().strokeBorder(Color.white.opacity(cutHovering ? 0.22 : 0.1), lineWidth: 1)
-            }
+            .padding(.horizontal, 10)
+            .frame(height: 28)
+            .background(Color.white.opacity(isHovering && isEnabled ? 0.12 : 0), in: Capsule())
         }
         .buttonStyle(.plain)
-        .disabled(!editor.canCut)
-        .onHover { cutHovering = $0 }
-        .help("Split the media clip at the playhead (⌘B)")
-        .accessibilityLabel("Cut")
+        .disabled(!isEnabled)
+        .help(help)
+        .accessibilityLabel(title)
     }
 
     private var trailingCluster: some View {
@@ -220,42 +247,6 @@ struct ZoomTimeline: View {
             .keyboardShortcut("z", modifiers: .shift)
             .help("Fit to Window (⇧Z)")
         }
-    }
-
-    private var footer: some View {
-        Text("Drag ruler to scrub  ·  Double-click the Zoom track to add a zoom  ·  Drag block edges to trim")
-            .font(.system(size: 11))
-            .foregroundStyle(Color.white.opacity(0.38))
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 12)
-    }
-
-    private var rowLabels: some View {
-        VStack(spacing: 0) {
-            Color.clear.frame(height: TimelineMetrics.ruler)
-            trackHeader("film", "Media")
-            Color.clear.frame(height: TimelineMetrics.trackGap)
-            trackHeader("plus.magnifyingglass", "Zoom")
-        }
-        .frame(width: TimelineMetrics.headerWidth, alignment: .leading)
-        .overlay(alignment: .trailing) {
-            Rectangle()
-                .fill(Color.white.opacity(0.08))
-                .frame(width: 1)
-        }
-    }
-
-    private func trackHeader(_ symbol: String, _ title: String) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: symbol)
-                .font(.system(size: 11, weight: .medium))
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-        }
-        .foregroundStyle(Color.white.opacity(0.55))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.leading, 2)
-        .frame(height: TimelineMetrics.track)
     }
 
     private func timeline(width: CGFloat) -> some View {
@@ -323,20 +314,8 @@ struct ZoomTimeline: View {
     }
 
     private var track: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous)
-            .fill(Color.white.opacity(0.03))
-            .overlay {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.06), lineWidth: 0.5)
-            }
-            .overlay(alignment: .top) {
-                Rectangle()
-                    .fill(Color.black.opacity(0.45))
-                    .frame(height: 1)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 1)
-            }
-            .padding(.vertical, 2)
+        Color.clear
+            .contentShape(Rectangle())
     }
 
     private var ruler: some View {
@@ -639,9 +618,9 @@ private struct MediaBlock: View {
         }
         .overlay(alignment: .leading) { handle(isStart: true) }
         .overlay(alignment: .trailing) { handle(isStart: false) }
-        .alignmentGuide(.leading) { _ in -blockX }
         .onHover { edgeHovering = $0 }
         .onTapGesture { editor.selectClip(clip.id) }
+        .placed(at: blockX)
     }
 
     private var waveform: some View {
@@ -676,13 +655,13 @@ private struct MediaBlock: View {
     }
 
     private func resizeGesture(isStart: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named(TimelineSpace.name))
+        DragGesture(minimumDistance: 1)
             .onChanged { value in
                 editor.selectClip(clip.id)
                 if resizeOrigin == nil {
                     resizeOrigin = isStart ? clip.sourceStart : clip.sourceEnd
                 }
-                let delta = Double(value.location.x - value.startLocation.x) / pixelsPerSecond
+                let delta = Double(value.translation.width) / pixelsPerSecond
                 let proposed = (resizeOrigin ?? 0) + delta
                 if isStart {
                     editor.trimClipStart(id: clip.id, to: proposed)
@@ -705,6 +684,7 @@ private struct ZoomBlock: View {
     @State private var edgeHovering = false
     @State private var moveOrigin: Double?
     @State private var resizeOrigin: Double?
+    @State private var resizeAnchorX: CGFloat?
 
     private var isSelected: Bool { editor.selectedZoomID == zoom.id }
     private var showsPopover: Bool { popoverZoomID == zoom.id }
@@ -717,11 +697,11 @@ private struct ZoomBlock: View {
 
     var body: some View {
         block
+            .contentShape(Rectangle())
+            .gesture(moveGesture)
             .overlay(alignment: .leading) { handle(isStart: true) }
             .overlay(alignment: .trailing) { handle(isStart: false) }
-            .alignmentGuide(.leading) { _ in -blockX }
             .onHover { edgeHovering = $0 }
-            .highPriorityGesture(moveGesture)
             .onTapGesture {
                 editor.selectZoom(zoom.id)
                 popoverZoomID = zoom.id
@@ -729,6 +709,7 @@ private struct ZoomBlock: View {
             .popover(isPresented: popoverPresented, arrowEdge: .top) {
                 ZoomAdjustPopover(editor: editor, zoomID: zoom.id)
             }
+            .placed(at: blockX)
     }
 
     private var block: some View {
@@ -799,18 +780,20 @@ private struct ZoomBlock: View {
             .frame(width: 20, height: TimelineMetrics.clip, alignment: isStart ? .leading : .trailing)
             .contentShape(Rectangle())
             .opacity(showsHandles ? 1 : 0)
-            .allowsHitTesting(showsHandles)
             .pointerStyle(.columnResize)
+            .onHover { hovering in
+                if hovering { popoverZoomID = nil }
+            }
             .highPriorityGesture(resizeGesture(isStart: isStart))
     }
 
     private var moveGesture: some Gesture {
-        DragGesture(minimumDistance: 4, coordinateSpace: .named(TimelineSpace.name))
+        DragGesture(minimumDistance: 4, coordinateSpace: .global)
             .onChanged { value in
                 editor.selectZoom(zoom.id)
                 popoverZoomID = nil
                 if moveOrigin == nil { moveOrigin = zoom.start }
-                let delta = Double(value.location.x - value.startLocation.x) / pixelsPerSecond
+                let delta = Double(value.translation.width) / pixelsPerSecond
                 editor.moveZoom(id: zoom.id, to: (moveOrigin ?? zoom.start) + delta)
             }
             .onEnded { _ in
@@ -819,13 +802,16 @@ private struct ZoomBlock: View {
     }
 
     private func resizeGesture(isStart: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .named(TimelineSpace.name))
+        DragGesture(minimumDistance: 0, coordinateSpace: .global)
             .onChanged { value in
                 editor.selectZoom(zoom.id)
-                popoverZoomID = nil
-                if resizeOrigin == nil { resizeOrigin = isStart ? zoom.start : zoom.end }
-                let delta = Double(value.location.x - value.startLocation.x) / pixelsPerSecond
-                let proposed = (resizeOrigin ?? 0) + delta
+                if resizeAnchorX == nil {
+                    resizeAnchorX = value.startLocation.x
+                    resizeOrigin = isStart ? zoom.start : zoom.end
+                }
+                let anchor = resizeAnchorX ?? value.startLocation.x
+                let delta = Double(value.location.x - anchor) / pixelsPerSecond
+                let proposed = (resizeOrigin ?? (isStart ? zoom.start : zoom.end)) + delta
                 if isStart {
                     editor.resizeZoomStart(id: zoom.id, to: proposed)
                 } else {
@@ -833,8 +819,22 @@ private struct ZoomBlock: View {
                 }
             }
             .onEnded { _ in
+                resizeAnchorX = nil
                 resizeOrigin = nil
             }
+    }
+}
+
+private extension View {
+    func placed(at x: CGFloat) -> some View {
+        HStack(spacing: 0) {
+            Color.clear
+                .frame(width: max(0, x))
+                .allowsHitTesting(false)
+            self
+            Spacer(minLength: 0)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -858,6 +858,16 @@ private struct ZoomAdjustPopover: View {
                     Slider(value: Binding(get: { zoom.scale }, set: { editor.setScale($0) }), in: 1.2...3.5, step: 0.1)
                 }
                 VStack(alignment: .leading, spacing: 6) {
+                    Text("Curve")
+                    Picker("Curve", selection: Binding(get: { zoom.curve }, set: { editor.setCurve($0) })) {
+                        ForEach(ZoomCurve.allCases, id: \.self) { curve in
+                            Text(curve.title).tag(curve)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Text("Ease")
                         Spacer()
@@ -866,9 +876,6 @@ private struct ZoomAdjustPopover: View {
                             .foregroundStyle(.secondary)
                     }
                     Slider(value: Binding(get: { zoom.ease }, set: { editor.setEase($0) }), in: 0.15...1.2, step: 0.05)
-                }
-                Button("Delete Zoom", role: .destructive) {
-                    editor.deleteSelection()
                 }
             }
         }
