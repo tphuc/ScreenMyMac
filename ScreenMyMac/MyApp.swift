@@ -8,7 +8,13 @@ struct MyApp: App {
         WindowGroup {
             ContentView()
                 .environment(appModel)
+                .onOpenURL { url in
+                    guard url.isFileURL else { return }
+                    appModel.section = .edit
+                    Task { await appModel.editor.open(url) }
+                }
         }
+        .handlesExternalEvents(matching: ["*"])
         .defaultSize(width: 1120, height: 740)
         .windowToolbarStyle(.unified)
         .commands {
@@ -22,7 +28,7 @@ struct MyApp: App {
                     appModel.section = .edit
                     appModel.editor.cutAtPlayhead()
                 }
-                .keyboardShortcut("b", modifiers: [.command])
+                .keyboardShortcut("b", modifiers: [])
                 .disabled(!appModel.editor.canCut)
                 Divider()
                 Button("Export Zoomed Video…") {
@@ -36,7 +42,7 @@ struct MyApp: App {
                     appModel.editor.togglePlayback()
                 }
                 .keyboardShortcut(.space, modifiers: [])
-                Button("Delete Zoom") {
+                Button("Delete Selection") {
                     appModel.editor.deleteSelection()
                 }
                 .keyboardShortcut(.delete, modifiers: [])

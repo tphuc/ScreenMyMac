@@ -32,6 +32,11 @@ private struct EditorScreen: View {
                     editor.exportWithPanel()
                 }
                 .disabled(!editor.hasVideo || editor.isExporting)
+                Button("Export Clips", systemImage: "play.square.stack.fill") {
+                    editor.exportClipsWithPanel()
+                }
+                .help("Export each clip as a separate video")
+                .disabled(!editor.hasVideo || editor.isExporting)
             }
         }
         .fileImporter(

@@ -152,10 +152,21 @@ struct ZoomTimeline: View {
 
     private var cutCapsule: some View {
         HStack(spacing: 2) {
+            // Extra shortcuts: B is the menu command, C and forward-delete are aliases.
+            Group {
+                Button("Cut") { if editor.canCut { editor.cutAtPlayhead() } }
+                    .keyboardShortcut("c", modifiers: [])
+                Button("Delete") { editor.deleteSelection() }
+                    .keyboardShortcut(.deleteForward, modifiers: [])
+            }
+            .frame(width: 0, height: 0)
+            .opacity(0)
+            .accessibilityHidden(true)
+
             toolButton(
                 title: "Cut",
                 symbol: "scissors",
-                help: "Split the media clip at the playhead (⌘B)",
+                help: "Split the media clip at the playhead (B)",
                 isEnabled: editor.canCut,
                 isHovering: cutHovering
             ) {
@@ -166,7 +177,7 @@ struct ZoomTimeline: View {
             toolButton(
                 title: "Delete",
                 symbol: "trash",
-                help: "Delete the selected zoom",
+                help: "Delete the selected zoom (⌫)",
                 isEnabled: editor.selectedZoomID != nil,
                 isHovering: deleteHovering
             ) {
@@ -691,8 +702,9 @@ private struct ZoomBlock: View {
     private var blockX: CGFloat { TimelineMetrics.inset + CGFloat(zoom.start) * pixelsPerSecond }
     private var blockWidth: CGFloat { max(12, CGFloat(zoom.duration) * pixelsPerSecond) }
     private var showsHandles: Bool { edgeHovering || isSelected }
-    private var easeWidth: CGFloat {
-        min(max(6, CGFloat(zoom.ease) * pixelsPerSecond), blockWidth * 0.42)
+    private func rampWidth(_ seconds: Double) -> CGFloat {
+        guard seconds > 0.001 else { return 0 }
+        return min(max(6, CGFloat(seconds) * pixelsPerSecond), blockWidth * 0.42)
     }
 
     var body: some View {
@@ -732,14 +744,22 @@ private struct ZoomBlock: View {
             )
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             if blockWidth > 28 {
-                HStack(spacing: 0) {
-                    EaseRamp(leading: true)
-                        .fill(Color.white.opacity(0.2))
-                        .frame(width: easeWidth)
-                    Spacer(minLength: 0)
-                    EaseRamp(leading: false)
-                        .fill(Color.white.opacity(0.2))
-                        .frame(width: easeWidth)
+                let lead = rampWidth(zoom.easeIn)
+                let trail = rampWidth(zoom.easeOut)
+                if lead > 0 || trail > 0 {
+                    HStack(spacing: 0) {
+                        if lead > 0 {
+                            EaseRamp(leading: true)
+                                .fill(Color.white.opacity(0.2))
+                                .frame(width: lead)
+                        }
+                        Spacer(minLength: 0)
+                        if trail > 0 {
+                            EaseRamp(leading: false)
+                                .fill(Color.white.opacity(0.2))
+                                .frame(width: trail)
+                        }
+                    }
                 }
             }
             if blockWidth > 64 {
@@ -838,6 +858,144 @@ private extension View {
     }
 }
 
+/// Drag-to-scrub number. The fill shows where the value sits in its range.
+private struct ScrubField: View {
+    var title: String
+    @Binding var value: Double
+    var range: ClosedRange<Double>
+    var step: Double = 0.05
+    var fractionDigits: Int = 2
+    var zeroLabel: String? = nil
+    var suffix: String = ""
+    var help: String = "Drag left or right"
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var isScrubbing = false
+    @State private var width: CGFloat = 1
+    @State private var lastTranslation: CGFloat = 0
+    @State private var lastTime: Date?
+    @State private var filteredSpeed: CGFloat = 0
+    @State private var accumulated: Double = 0
+    @State private var tick = 0
+
+    private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: 10, style: .continuous) }
+
+    private var progress: CGFloat {
+        let span = range.upperBound - range.lowerBound
+        guard span > 0 else { return 0 }
+        return CGFloat(min(1, max(0, (value - range.lowerBound) / span)))
+    }
+
+    private var readout: String {
+        if let zeroLabel, value <= range.lowerBound + step * 0.45 {
+            return zeroLabel
+        }
+        return String(format: "%.\(fractionDigits)f%@", value, suffix)
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Text(title)
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+            Text(readout)
+                .font(.system(.subheadline, design: .monospaced))
+                .contentTransition(.numericText())
+        }
+        .font(.subheadline)
+        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, minHeight: 32)
+        .background {
+            GeometryReader { geo in
+                ZStack(alignment: .leading) {
+                    shape.fill(colorScheme == .dark ? Color.black.opacity(0.28) : Color.primary.opacity(0.08))
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.primary.opacity(colorScheme == .dark ? 0.16 : 0.10))
+                        .frame(width: geo.size.width * progress)
+                    if isScrubbing {
+                        Canvas { context, size in
+                            for x in stride(from: CGFloat(8), through: size.width, by: 8) {
+                                var line = Path()
+                                line.move(to: CGPoint(x: x, y: 6))
+                                line.addLine(to: CGPoint(x: x, y: size.height - 6))
+                                context.stroke(line, with: .color(.primary.opacity(0.12)), lineWidth: 0.5)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+                }
+                .clipShape(shape)
+            }
+        }
+        .background {
+            shape.fill(.clear)
+                .glassEffect(.regular, in: shape)
+        }
+        .overlay {
+            shape.strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+        }
+        .contentShape(shape)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
+        .scaleEffect(isScrubbing ? 1.03 : 1)
+        .zIndex(isScrubbing ? 1 : 0)
+        .padding(.vertical, 2)
+        .animation(.easeOut(duration: 0.15), value: isScrubbing)
+        .pointerStyle(.columnResize)
+        .gesture(DragGesture(minimumDistance: 2).onChanged { drag in
+            if !isScrubbing {
+                isScrubbing = true
+                lastTranslation = 0
+                lastTime = drag.time.addingTimeInterval(-0.1)
+                filteredSpeed = 0
+                accumulated = value
+                tick += 1
+            }
+            let distance = drag.translation.width
+            let movement = distance - lastTranslation
+            let elapsed = max(1.0 / 240.0, min(0.2, drag.time.timeIntervalSince(lastTime ?? drag.time)))
+            let speed = abs(movement) / elapsed
+            filteredSpeed = filteredSpeed * 0.75 + speed * 0.25
+            let multiplier = 1 + 3 * min(1, max(0, (filteredSpeed - 180) / 1000))
+            lastTranslation = distance
+            lastTime = drag.time
+            let span = range.upperBound - range.lowerBound
+            accumulated += Double(movement / width * multiplier) * span
+            let limited = min(range.upperBound, max(range.lowerBound, accumulated))
+            accumulated = limited
+            let snapped = snap(limited)
+            if abs(snapped - value) > step * 0.45 {
+                tick += 1
+            }
+            value = snapped
+        }.onEnded { _ in finish() })
+        .onDisappear { finish() }
+        .sensoryFeedback(.alignment, trigger: tick)
+        .help(help)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(title)
+        .accessibilityValue(readout)
+        .accessibilityAdjustableAction { direction in
+            let candidate = value + (direction == .increment ? step : -step)
+            value = min(range.upperBound, max(range.lowerBound, candidate))
+        }
+    }
+
+    private func snap(_ raw: Double) -> Double {
+        guard step > 0 else { return raw }
+        let steps = ((raw - range.lowerBound) / step).rounded()
+        let snapped = range.lowerBound + steps * step
+        let places = pow(10, Double(fractionDigits))
+        return (snapped * places).rounded() / places
+    }
+
+    private func finish() {
+        guard isScrubbing else { return }
+        isScrubbing = false
+        lastTime = nil
+        filteredSpeed = 0
+    }
+}
+
 private struct ZoomAdjustPopover: View {
     var editor: EditorModel
     var zoomID: UUID
@@ -845,41 +1003,175 @@ private struct ZoomAdjustPopover: View {
     private var zoom: ZoomSegment? { editor.zooms.first { $0.id == zoomID } }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 12) {
             if let zoom {
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Amount")
-                        Spacer()
-                        Text(String(format: "%.1f×", zoom.scale))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: Binding(get: { zoom.scale }, set: { editor.setScale($0) }), in: 1.2...3.5, step: 0.1)
-                }
+                ScrubField(
+                    title: "Amount",
+                    value: Binding(get: { zoom.scale }, set: { editor.setScale($0) }),
+                    range: 1.2...3.5,
+                    step: 0.1,
+                    fractionDigits: 1,
+                    suffix: "×",
+                    help: "Drag to change how far this zoom pushes in"
+                )
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Curve")
-                    Picker("Curve", selection: Binding(get: { zoom.curve }, set: { editor.setCurve($0) })) {
-                        ForEach(ZoomCurve.allCases, id: \.self) { curve in
-                            Text(curve.title).tag(curve)
-                        }
+                    HStack(spacing: 6) {
+                        choiceButton("Smooth", isOn: zoom.curve == .smooth) { editor.setCurve(.smooth) }
+                        choiceButton("Linear", isOn: zoom.curve == .linear) { editor.setCurve(.linear) }
                     }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text("Ease")
-                        Spacer()
-                        Text(String(format: "%.2fs", zoom.ease))
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                    }
-                    Slider(value: Binding(get: { zoom.ease }, set: { editor.setEase($0) }), in: 0.15...1.2, step: 0.05)
-                }
+                ScrubField(
+                    title: "In",
+                    value: Binding(get: { zoom.easeIn }, set: { editor.setEaseIn($0) }),
+                    range: 0...1.2,
+                    zeroLabel: "Cut",
+                    help: "Drag to set how long the zoom takes to arrive. Zero cuts in"
+                )
+                ScrubField(
+                    title: "Out",
+                    value: Binding(get: { zoom.easeOut }, set: { editor.setEaseOut($0) }),
+                    range: 0...1.2,
+                    zeroLabel: "Hold",
+                    help: "Drag to set how long the zoom takes to release. Zero keeps this zoom"
+                )
+                Text(blendSummary(zoom))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(16)
-        .frame(width: 240)
+        .frame(width: 248)
+    }
+
+    private func choiceButton(_ title: String, isOn: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .frame(maxWidth: .infinity)
+                .frame(height: 26)
+                .foregroundStyle(isOn ? Color.primary : Color.secondary)
+                .background(isOn ? Color.primary.opacity(0.12) : Color.clear, in: Capsule())
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(isOn ? 0.28 : 0.14), lineWidth: 1)
+                }
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
+    }
+
+    private func blendSummary(_ zoom: ZoomSegment) -> String {
+        switch (zoom.easeIn > 0.001, zoom.easeOut > 0.001) {
+        case (true, true): "Eases in, then releases to normal"
+        case (true, false): "Eases in, then stays at this zoom"
+        case (false, true): "Cuts in, then releases to normal"
+        case (false, false): "Cuts in and stays at this zoom"
+        }
+    }
+}
+
+#Preview("Zoom blend") {
+    ZoomBlendPreview()
+}
+
+struct ZoomBlendPreview: View {
+    var firstBlendOut: Bool = true
+    @State private var editor: EditorModel
+    @State private var selectedID = ZoomBlendPreview.firstID
+
+    private static let firstID = UUID()
+    private static let secondID = UUID()
+
+    init(firstBlendOut: Bool = true) {
+        self.firstBlendOut = firstBlendOut
+        _editor = State(initialValue: Self.makeEditor(firstBlendOut: firstBlendOut))
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 28) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Zoom")
+                    .font(.headline)
+                ZoomAdjustPopover(editor: editor, zoomID: selectedID)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Scale over time")
+                    .font(.headline)
+                Text("This zoom runs 1–3s at 2.2×. Another starts at 4.5s. Set Out to 0 and this zoom stays until then.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 360, alignment: .leading)
+                BlendScaleChart(segments: editor.zooms)
+                    .frame(width: 360, height: 180)
+                    .padding(12)
+                    .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private static func makeEditor(firstBlendOut: Bool = true) -> EditorModel {
+        let editor = EditorModel()
+        editor.clips = [MediaClip(id: UUID(), sourceStart: 0, sourceEnd: 8)]
+        editor.zooms = [
+            ZoomSegment(
+                id: firstID,
+                start: 1,
+                end: 3,
+                focusX: 0.35,
+                focusY: 0.4,
+                scale: 2.2,
+                curve: .smooth,
+                easeIn: 0.45,
+                easeOut: firstBlendOut ? 0.45 : 0
+            ),
+            ZoomSegment(
+                id: secondID,
+                start: 4.5,
+                end: 6.5,
+                focusX: 0.62,
+                focusY: 0.45,
+                scale: 1.6,
+                curve: .smooth,
+                easeIn: 0.4,
+                easeOut: 0.4
+            )
+        ]
+        editor.selectedZoomID = firstID
+        return editor
+    }
+}
+
+private struct BlendScaleChart: View {
+    var segments: [ZoomSegment]
+
+    var body: some View {
+        Canvas { context, size in
+            let duration = 8.0
+            let maxScale = 2.6
+            var path = Path()
+            let samples = 160
+            for index in 0...samples {
+                let time = duration * Double(index) / Double(samples)
+                let scale = ZoomMath.state(at: time, segments: segments).scale
+                let x = size.width * CGFloat(time / duration)
+                let y = size.height - size.height * CGFloat((scale - 1) / (maxScale - 1))
+                if index == 0 {
+                    path.move(to: CGPoint(x: x, y: y))
+                } else {
+                    path.addLine(to: CGPoint(x: x, y: y))
+                }
+            }
+            context.stroke(path, with: .color(.blue), lineWidth: 2)
+
+            var baseline = Path()
+            let baseY = size.height
+            baseline.move(to: CGPoint(x: 0, y: baseY - 0.5))
+            baseline.addLine(to: CGPoint(x: size.width, y: baseY - 0.5))
+            context.stroke(baseline, with: .color(.secondary.opacity(0.4)), lineWidth: 1)
+        }
+        .accessibilityLabel("Zoom scale from 1× to 2.6× across 8 seconds")
     }
 }

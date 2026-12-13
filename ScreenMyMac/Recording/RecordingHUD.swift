@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 /// A small always-on-top control that stays visible while another app is in front,
-/// so recording can be stopped without coming back to ScreenX.
+/// so recording can be stopped without coming back to ScreenMyMac.
 @MainActor
 final class RecordingHUD {
     private var panel: NSPanel?
