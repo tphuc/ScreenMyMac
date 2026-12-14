@@ -9,7 +9,7 @@ struct MyApp: App {
             ContentView()
                 .environment(appModel)
                 .onOpenURL { url in
-                    guard url.isFileURL else { return }
+                    guard url.isFileURL, appModel.editor.isVideoFile(url) else { return }
                     appModel.section = .edit
                     Task { await appModel.editor.open(url) }
                 }
@@ -19,7 +19,7 @@ struct MyApp: App {
         .windowToolbarStyle(.unified)
         .commands {
             CommandGroup(after: .newItem) {
-                Button("Upload MP4…") {
+                Button("Upload Video…") {
                     appModel.section = .edit
                     appModel.editor.showImporter = true
                 }

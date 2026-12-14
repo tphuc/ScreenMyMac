@@ -39,6 +39,11 @@ final class EditorModel {
     private var activeClipIndex = 0
     private var isJumping = false
 
+    func isVideoFile(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .movie)
+    }
+
     func open(_ url: URL) async {
         teardownPlayer()
         if let scopedURL {

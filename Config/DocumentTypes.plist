@@ -6,14 +6,17 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>MPEG-4 Movie</string>
+			<string>Video</string>
 			<key>CFBundleTypeRole</key>
 			<string>Editor</string>
 			<key>LSHandlerRank</key>
 			<string>Alternate</string>
 			<key>LSItemContentTypes</key>
 			<array>
+				<string>public.movie</string>
 				<string>public.mpeg-4</string>
+				<string>com.apple.quicktime-movie</string>
+				<string>com.apple.m4v-video</string>
 			</array>
 		</dict>
 	</array>
