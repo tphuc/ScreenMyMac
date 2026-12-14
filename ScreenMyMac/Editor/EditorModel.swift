@@ -39,6 +39,11 @@ final class EditorModel {
     private var activeClipIndex = 0
     private var isJumping = false
 
+    func isVideoFile(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .movie)
+    }
+
     func open(_ url: URL) async {
         teardownPlayer()
         if let scopedURL {
@@ -182,8 +187,9 @@ final class EditorModel {
             focusX: 0.5,
             focusY: 0.5,
             scale: 2,
-            ease: min(0.45, use / 2),
-            curve: .smooth
+            curve: .smooth,
+            easeIn: min(0.45, use / 2),
+            easeOut: min(0.45, use / 2)
         )
         zooms.append(zoom)
         zooms.sort { $0.start < $1.start }
@@ -211,15 +217,21 @@ final class EditorModel {
         }
     }
 
-    func setEase(_ ease: Double) {
-        updateSelectedZoom { zoom in
-            zoom.ease = min(max(0.05, ease), zoom.duration / 2)
-        }
-    }
-
     func setCurve(_ curve: ZoomCurve) {
         updateSelectedZoom { zoom in
             zoom.curve = curve
+        }
+    }
+
+    func setEaseIn(_ ease: Double) {
+        updateSelectedZoom { zoom in
+            zoom.easeIn = min(max(0, ease), max(0, zoom.duration - zoom.easeOut))
+        }
+    }
+
+    func setEaseOut(_ ease: Double) {
+        updateSelectedZoom { zoom in
+            zoom.easeOut = min(max(0, ease), max(0, zoom.duration - zoom.easeIn))
         }
     }
 
@@ -245,7 +257,7 @@ final class EditorModel {
         let end = zooms[index].end
         let start = min(max(gap.lower, proposed), end - 0.35)
         zooms[index].start = start
-        zooms[index].ease = min(zooms[index].ease, (end - start) / 2)
+        clampEase(at: index)
     }
 
     func resizeZoomEnd(id: UUID, to proposed: Double) {
@@ -254,7 +266,7 @@ final class EditorModel {
         let start = zooms[index].start
         let end = max(start + 0.35, min(gap.upper, proposed))
         zooms[index].end = end
-        zooms[index].ease = min(zooms[index].ease, (end - start) / 2)
+        clampEase(at: index)
     }
 
     func trimClipStart(id: UUID, to proposedSourceStart: Double) {
@@ -308,6 +320,28 @@ final class EditorModel {
         }
     }
 
+    /// Exports every timeline clip as its own mp4 into a chosen folder.
+    func exportClipsWithPanel() {
+        guard let sourceURL, hasVideo, !isExporting else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.canCreateDirectories = true
+        panel.prompt = "Export Clips"
+        panel.message = "Choose a folder for \(clips.count) separate clips."
+        let source = sourceURL
+        panel.begin { [weak self] response in
+            guard response == .OK, let folder = panel.url else { return }
+            let accessing = folder.startAccessingSecurityScopedResource()
+            let editor = self
+            Task { @MainActor in
+                defer { if accessing { folder.stopAccessingSecurityScopedResource() } }
+                guard let editor else { return }
+                await editor.renderClips(source: source, into: folder)
+            }
+        }
+    }
+
     private func deleteClip(id: UUID) {
         guard clips.count > 1, let place = TimelineMap.placements(in: clips).first(where: { $0.clip.id == id }) else { return }
         zooms = TimelineEdit.closeGap(in: zooms, from: place.timelineStart, to: place.timelineEnd)
@@ -345,6 +379,54 @@ final class EditorModel {
             exportProgress = 1
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    private func renderClips(source: URL, into folder: URL) async {
+        isExporting = true
+        exportProgress = 0
+        if isPlaying {
+            player?.pause()
+            isPlaying = false
+        }
+        defer { isExporting = false }
+        let placements = TimelineMap.placements(in: clips).filter { $0.clip.duration > 0.01 }
+        let zooms = zooms
+        let base = displayName
+        let total = Double(placements.count)
+        let editor = self
+        do {
+            for (n, place) in placements.enumerated() {
+                let shifted = zooms.map { zoom -> ZoomSegment in
+                    var zoom = zoom
+                    zoom.start -= place.timelineStart
+                    zoom.end -= place.timelineStart
+                    return zoom
+                }
+                let url = folder.appendingPathComponent("\(base)-clip-\(n + 1).mp4")
+                let done = Double(n)
+                try await VideoExporter.export(source: source, clips: [place.clip], zooms: shifted, to: url) { progress in
+                    Task { @MainActor in
+                        editor.exportProgress = (done + progress) / total
+                    }
+                }
+            }
+            exportProgress = 1
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func clampEase(at index: Int) {
+        let duration = zooms[index].duration
+        zooms[index].easeIn = min(max(0, zooms[index].easeIn), duration)
+        zooms[index].easeOut = min(max(0, zooms[index].easeOut), duration)
+        // In and Out share the block, so resizing never lets them overlap.
+        let total = zooms[index].easeIn + zooms[index].easeOut
+        if total > duration, total > 0 {
+            let factor = duration / total
+            zooms[index].easeIn *= factor
+            zooms[index].easeOut *= factor
         }
     }
 

@@ -25,23 +25,28 @@ private struct EditorScreen: View {
         }
         .toolbar {
             ToolbarItemGroup {
-                Button("Upload MP4", systemImage: "square.and.arrow.down") {
+                Button("Upload Video", systemImage: "square.and.arrow.down") {
                     editor.showImporter = true
                 }
                 Button("Export", systemImage: "square.and.arrow.up") {
                     editor.exportWithPanel()
                 }
                 .disabled(!editor.hasVideo || editor.isExporting)
+                Button("Export Clips", systemImage: "play.square.stack.fill") {
+                    editor.exportClipsWithPanel()
+                }
+                .help("Export each clip as a separate video")
+                .disabled(!editor.hasVideo || editor.isExporting)
             }
         }
         .fileImporter(
             isPresented: $editor.showImporter,
-            allowedContentTypes: [.mpeg4Movie],
+            allowedContentTypes: [.movie],
             allowsMultipleSelection: false
         ) { result in
             guard case .success(let urls) = result, let url = urls.first else { return }
-            guard url.pathExtension.lowercased() == "mp4" else {
-                editor.errorMessage = "Upload an MP4 video."
+            guard editor.isVideoFile(url) else {
+                editor.errorMessage = "Choose a video file such as MP4 or MOV."
                 return
             }
             Task { await editor.open(url) }
@@ -59,8 +64,8 @@ private struct EditorScreen: View {
             _ = provider.loadObject(ofClass: URL.self) { object, _ in
                 guard let url = object else { return }
                 Task { @MainActor in
-                    guard url.pathExtension.lowercased() == "mp4" else {
-                        editor.errorMessage = "Upload an MP4 video."
+                    guard editor.isVideoFile(url) else {
+                        editor.errorMessage = "Choose a video file such as MP4 or MOV."
                         return
                     }
                     await editor.open(url)
@@ -77,7 +82,7 @@ private struct EditorScreen: View {
                 .foregroundStyle(dropTargeted ? Color.accentColor : .secondary)
                 .symbolRenderingMode(.hierarchical)
             VStack(spacing: 6) {
-                Text(dropTargeted ? "Drop to open" : "Drop an MP4 here")
+                Text(dropTargeted ? "Drop to open" : "Drop a video here")
                     .font(.title3.weight(.semibold))
                 Text("or choose a file. Double-click the zoom row to add a zoom, and trim the clip from its edges.")
                     .font(.callout)
@@ -85,7 +90,7 @@ private struct EditorScreen: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
             }
-            Button("Choose MP4…") { editor.showImporter = true }
+            Button("Choose Video…") { editor.showImporter = true }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
         }

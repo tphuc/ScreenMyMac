@@ -40,6 +40,14 @@ struct RecordView: View {
         .task {
             await recorder.refresh()
         }
+        .task(id: showsPermission) {
+            // While the permission screen is up, notice the toggle without a button press.
+            guard showsPermission else { return }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(1.5))
+                if CGPreflightScreenCaptureAccess() { await recorder.refresh() }
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if recorder.needsPermission { Task { await recorder.refresh() } }
         }
@@ -112,39 +120,55 @@ struct RecordView: View {
     }
 
     private var permissionState: some View {
-        VStack(spacing: 22) {
-            Image(systemName: "record.circle")
+        let needsRelaunch = recorder.captureAccess == .grantedNeedsRelaunch
+        return VStack(spacing: 22) {
+            Image(systemName: needsRelaunch ? "arrow.clockwise" : "record.circle")
                 .font(.system(size: 30, weight: .medium))
                 .foregroundStyle(.white)
                 .frame(width: 68, height: 68)
                 .background(
-                    LinearGradient(colors: [.red, .red.opacity(0.7)], startPoint: .top, endPoint: .bottom),
+                    LinearGradient(
+                        colors: needsRelaunch ? [.blue, .blue.opacity(0.7)] : [.red, .red.opacity(0.7)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    ),
                     in: RoundedRectangle(cornerRadius: 17, style: .continuous)
                 )
-                .shadow(color: .red.opacity(0.3), radius: 14, y: 6)
+                .shadow(color: (needsRelaunch ? Color.blue : Color.red).opacity(0.3), radius: 14, y: 6)
 
             VStack(spacing: 6) {
-                Text("Allow Screen Recording")
+                Text(needsRelaunch ? "Restart to start capturing" : "Allow Screen Recording")
                     .font(.title2.weight(.semibold))
-                Text("ScreenMyMac needs permission to capture the window you choose.")
+                Text(needsRelaunch
+                     ? "Screen Recording is on. macOS only applies that permission after ScreenMyMac launches again."
+                     : "ScreenMyMac needs permission to capture the window you choose.")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 420)
             }
 
-            VStack(alignment: .leading, spacing: 12) {
-                permissionStep(1, "Open Privacy & Security → Screen Recording")
-                permissionStep(2, "Turn on ScreenMyMac")
-                permissionStep(3, "Come back and choose Restart ScreenMyMac")
+            if !needsRelaunch {
+                VStack(alignment: .leading, spacing: 12) {
+                    permissionStep(1, "Open Privacy & Security → Screen Recording")
+                    permissionStep(2, "Turn on ScreenMyMac, not an older ScreenX copy")
+                    permissionStep(3, "Come back and choose Restart ScreenMyMac")
+                }
+                .padding(16)
+                .frame(maxWidth: 380, alignment: .leading)
+                .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .padding(16)
-            .frame(maxWidth: 380, alignment: .leading)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             HStack(spacing: 10) {
-                Button("Open System Settings") { recorder.requestPermission() }
-                    .buttonStyle(.borderedProminent)
-                Button("Restart ScreenMyMac") { recorder.relaunch() }
-                    .buttonStyle(.bordered)
-                Button("Check Again") { Task { await recorder.refresh() } }
+                if needsRelaunch {
+                    Button("Restart ScreenMyMac") { recorder.relaunch() }
+                        .buttonStyle(.borderedProminent)
+                } else {
+                    Button("Open System Settings") { recorder.requestPermission() }
+                        .buttonStyle(.borderedProminent)
+                    Button("Restart ScreenMyMac") { recorder.relaunch() }
+                        .buttonStyle(.bordered)
+                }
+                Button("Check Again") { Task { await recorder.refresh(force: true) } }
                     .buttonStyle(.borderless)
             }
             .controlSize(.large)

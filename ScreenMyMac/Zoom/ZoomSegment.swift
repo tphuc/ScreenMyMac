@@ -96,7 +96,8 @@ nonisolated enum TimelineEdit {
     private static func sanitized(_ zoom: ZoomSegment) -> ZoomSegment? {
         guard zoom.duration >= 0.2 else { return nil }
         var zoom = zoom
-        zoom.ease = min(zoom.ease, zoom.duration / 2)
+        zoom.easeIn = min(max(0, zoom.easeIn), zoom.duration)
+        zoom.easeOut = min(max(0, zoom.easeOut), zoom.duration)
         return zoom
     }
 }
@@ -130,8 +131,11 @@ nonisolated struct ZoomSegment: Identifiable, Equatable, Sendable {
     var focusX: Double
     var focusY: Double
     var scale: Double
-    var ease: Double
     var curve: ZoomCurve
+    /// Seconds to ease in from the zoom already on screen. Zero cuts in.
+    var easeIn: Double
+    /// Seconds to ease back to normal. Zero keeps this zoom after the block ends.
+    var easeOut: Double
 
     var duration: Double { end - start }
 }
@@ -156,35 +160,58 @@ nonisolated struct ZoomState: Equatable, Sendable {
 nonisolated enum ZoomMath {
     static func state(at time: Double, segments: [ZoomSegment]) -> ZoomState {
         guard time.isFinite else { return .identity }
-        guard let segment = segments.first(where: { time >= $0.start - 0.0001 && time <= $0.end + 0.0001 }) else {
+        let ordered = segments.sorted { $0.start < $1.start }
+        if let segment = ordered.last(where: { time >= $0.start - 0.0001 && time <= $0.end + 0.0001 }) {
+            let previous = ordered
+                .filter { $0.id != segment.id && $0.end <= segment.start + 0.0001 }
+                .max { $0.end < $1.end }
+            return blended(time, segment: segment, previous: previous)
+        }
+        guard let held = ordered.filter({ $0.end <= time + 0.0001 }).max(by: { $0.end < $1.end }) else {
             return .identity
         }
+        return held.easeOut > 0.0001 ? .identity : target(held)
+    }
 
-        let targetScale = max(1, segment.scale)
-        let ease = min(max(0, segment.ease), max(0, segment.duration / 2))
-        guard ease > 0.0001 else {
-            return ZoomState(scale: targetScale, focusX: segment.focusX, focusY: segment.focusY).clamped()
+    private static func blended(_ time: Double, segment: ZoomSegment, previous: ZoomSegment?) -> ZoomState {
+        let destination = target(segment)
+        let incoming = previous.map { $0.easeOut > 0.0001 ? ZoomState.identity : target($0) } ?? .identity
+        let windows = blendWindows(segment)
+        if windows.easeIn > 0.0001, time < segment.start + windows.easeIn {
+            let progress = segment.curve.progress((time - segment.start) / windows.easeIn)
+            return mix(incoming, destination, progress)
         }
-
-        if time < segment.start + ease {
-            let progress = segment.curve.progress((time - segment.start) / ease)
-            return ZoomState(
-                scale: lerp(1, targetScale, progress),
-                focusX: lerp(0.5, segment.focusX, progress),
-                focusY: lerp(0.5, segment.focusY, progress)
-            ).clamped()
+        if windows.easeOut > 0.0001, time > segment.end - windows.easeOut {
+            let progress = segment.curve.progress((time - (segment.end - windows.easeOut)) / windows.easeOut)
+            return mix(destination, .identity, progress)
         }
+        return destination
+    }
 
-        if time > segment.end - ease {
-            let progress = segment.curve.progress((time - (segment.end - ease)) / ease)
-            return ZoomState(
-                scale: lerp(targetScale, 1, progress),
-                focusX: lerp(segment.focusX, 0.5, progress),
-                focusY: lerp(segment.focusY, 0.5, progress)
-            ).clamped()
+    /// Keeps the two ramps inside the block when their durations overlap.
+    private static func blendWindows(_ segment: ZoomSegment) -> (easeIn: Double, easeOut: Double) {
+        let duration = max(0, segment.duration)
+        var easeIn = min(max(0, segment.easeIn), duration)
+        var easeOut = min(max(0, segment.easeOut), duration)
+        let total = easeIn + easeOut
+        if total > duration, duration > 0 {
+            let scale = duration / total
+            easeIn *= scale
+            easeOut *= scale
         }
+        return (easeIn, easeOut)
+    }
 
-        return ZoomState(scale: targetScale, focusX: segment.focusX, focusY: segment.focusY).clamped()
+    private static func target(_ segment: ZoomSegment) -> ZoomState {
+        ZoomState(scale: max(1, segment.scale), focusX: segment.focusX, focusY: segment.focusY).clamped()
+    }
+
+    private static func mix(_ start: ZoomState, _ end: ZoomState, _ progress: Double) -> ZoomState {
+        ZoomState(
+            scale: lerp(start.scale, end.scale, progress),
+            focusX: lerp(start.focusX, end.focusX, progress),
+            focusY: lerp(start.focusY, end.focusY, progress)
+        ).clamped()
     }
 
     /// Crops around the focus point and scales it back to `renderSize`.

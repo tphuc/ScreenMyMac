@@ -21,7 +21,7 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     var windows: [CaptureWindow] = []
     var previews: [CGWindowID: NSImage] = [:]
     var isLoading = false
-    var needsPermission = false
+    var captureAccess: ScreenCaptureAccess = CGPreflightScreenCaptureAccess() ? .ready : .denied
     var isRecording = false
     var isBusy = false
     var elapsed: TimeInterval = 0
@@ -40,16 +40,30 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     private var finishWaiter: CheckedContinuation<Void, Never>?
     private var didFinishFile = false
     private var previewGeneration = 0
+    private var sawDeniedThisLaunch = !CGPreflightScreenCaptureAccess()
 
-    func refresh() async {
+    var needsPermission: Bool { captureAccess != .ready }
+
+    enum ScreenCaptureAccess: Equatable {
+        case denied
+        case grantedNeedsRelaunch
+        case ready
+    }
+
+    /// `force` also asks ScreenCaptureKit when the quick permission check says no, which is
+    /// what "Check Again" does. Automatic refreshes skip that so macOS isn't prompted repeatedly.
+    func refresh(force: Bool = false) async {
         guard !isRecording else { return }
         previewGeneration += 1
         let generation = previewGeneration
         isLoading = true
         defer { isLoading = false }
 
-        if !CGPreflightScreenCaptureAccess() {
-            needsPermission = true
+        captureAccess = currentAccess()
+        guard captureAccess == .ready else {
+            windows = []
+            previews = [:]
+            return
         }
 
         do {
@@ -81,7 +95,7 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
                 if $0.appName == $1.appName { return $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
                 return $0.appName.localizedCaseInsensitiveCompare($1.appName) == .orderedAscending
             }
-            needsPermission = false
+            captureAccess = .ready
             errorMessage = nil
             let visible = Set(windows.map(\.id))
             previews = previews.filter { visible.contains($0.key) }
@@ -89,12 +103,30 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             isLoading = false
             await loadPreviews(snapshot, generation: generation)
         } catch {
-            // A refresh failure here means capture access isn't granted yet. The
-            // permission screen explains it, so don't pop an alert for it.
-            needsPermission = true
+            captureAccess = currentAccess()
+            if isUserDeclined(error) {
+                sawDeniedThisLaunch = true
+                captureAccess = .denied
+            } else if captureAccess == .ready {
+                errorMessage = error.localizedDescription
+            }
             windows = []
             previews = [:]
         }
+    }
+
+    private func currentAccess() -> ScreenCaptureAccess {
+        if CGPreflightScreenCaptureAccess() {
+            return sawDeniedThisLaunch ? .grantedNeedsRelaunch : .ready
+        }
+        sawDeniedThisLaunch = true
+        return .denied
+    }
+
+    private func isUserDeclined(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        return nsError.domain == SCStreamErrorDomain
+            && nsError.code == SCStreamError.Code.userDeclined.rawValue
     }
 
     private func loadPreviews(_ items: [CaptureWindow], generation: Int) async {
@@ -140,9 +172,9 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
     }
 
     func requestPermission() {
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess()
-        }
+        let granted = CGRequestScreenCaptureAccess()
+        captureAccess = currentAccess()
+        if granted || captureAccess != .denied { return }
         if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture") {
             NSWorkspace.shared.open(url)
         }
@@ -223,9 +255,11 @@ final class WindowRecorder: NSObject, SCStreamDelegate, SCRecordingOutputDelegat
             isRecording = true
             startClock()
         } catch {
-            if !CGPreflightScreenCaptureAccess() {
-                needsPermission = true
-                errorMessage = "Screen Recording isn't allowed for ScreenMyMac yet. Turn it on in System Settings, then restart ScreenMyMac."
+            captureAccess = currentAccess()
+            if captureAccess != .ready {
+                errorMessage = captureAccess == .grantedNeedsRelaunch
+                    ? "Screen Recording is on. Restart ScreenMyMac so capture can start."
+                    : "Screen Recording isn't allowed for ScreenMyMac yet. Turn it on in System Settings, then restart ScreenMyMac."
             } else {
                 errorMessage = error.localizedDescription
             }
